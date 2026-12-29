@@ -1,0 +1,6 @@
+.DS_Store
+# Trainingsdaten und persönliche Notizen bleiben lokal
+gymplan-sicherung-*.json
+CLAUDE.md
+trainingsplan.md
+uebungen-entwurf.md
