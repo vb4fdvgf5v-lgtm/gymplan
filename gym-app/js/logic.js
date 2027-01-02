@@ -1,5 +1,5 @@
 // Reine Logik ohne Oberfläche, mit Node testbar.
-import { GROUPS, TEMPLATES, seedExercises } from './seed.js';
+import { GROUPS, TEMPLATES, defaultTarget, seedExercises } from './seed.js';
 
 export const FEELS = [
   { id: 'locker', label: 'Locker' }, { id: 'gut', label: 'Mittel' },
@@ -74,6 +74,31 @@ export function readSet(ex, wText, rText) {
 }
 
 /* ---------- Training ---------- */
+/** Arbeitssätze. Aufwärmsätze (`warm`) zählen nirgends mit: nicht bei Bestwerten, Kilos, Kurven oder Muskeln. */
+export const work = item => item.sets.filter(s => !s.warm);
+export const warmups = item => item.sets.filter(s => s.warm);
+/** Bewertungen einer Übung: je Arbeitssatz, sonst die alte Bewertung für die ganze Übung (bis 0.4). */
+export function ratings(item) {
+  const own = item.sets.filter(s => !s.warm && (s.feel || s.clean));
+  return own.length ? own : item.feel || item.clean ? [{ feel: item.feel, clean: item.clean }] : [];
+}
+/** Kurzfassung, z. B. „Mittel bis Hart · Sauber“. */
+export function ratingText(item) {
+  const span = (list, key) => {
+    const at = ratings(item).map(r => list.findIndex(x => x.id === r[key])).filter(i => i >= 0);
+    if (!at.length) return '';
+    const lo = list[Math.min(...at)].label, hi = list[Math.max(...at)].label;
+    return lo === hi ? lo : `${lo} bis ${hi}`;
+  };
+  return [span(FEELS, 'feel'), span(CLEAN, 'clean')].filter(Boolean).join(' · ');
+}
+/** Ziel einer Übung im Training: Vorgabe der Vorlage, sonst das hinterlegte Ziel. */
+export function targetOf(data, item) {
+  const text = item.target || exById(data, item.exId)?.target || '';
+  const m = text.match(/^\s*(\d+)\s*[×x*]\s*(.+?)\s*$/i);
+  return { text, sets: m ? Number(m[1]) : null, reps: m ? m[2] : null };
+}
+
 export const exById = (data, id) => data.exercises.find(e => e.id === id);
 export const byNewest = (a, b) => b.date.localeCompare(a.date) || String(b.start).localeCompare(String(a.start));
 
@@ -146,20 +171,23 @@ export function lastTimes(data, exId, n = Infinity) {
   const out = [];
   for (const w of [...data.workouts].sort(byNewest)) {
     const sets = w.items.filter(i => i.exId === exId);
-    if (sets.length) out.push({ id: w.id, date: w.date, sets: sets.flatMap(i => i.sets), feel: sets.at(-1).feel, clean: sets.at(-1).clean });
+    const done = sets.flatMap(work);
+    if (done.length) out.push({ id: w.id, date: w.date, sets: done, all: sets.flatMap(i => i.sets), rating: sets.map(ratingText).filter(Boolean).join(', ') });
     if (out.length >= n) break;
   }
   return out;
 }
 
-/** Vorschlag für den nächsten Satz: Gewicht von heute, sonst vom letzten Mal. */
-export function nextDraft(data, item) {
-  const last = lastTimes(data, item.exId, 1)[0]?.sets ?? [];
-  const prev = item.sets.at(-1);
-  const same = last[item.sets.length];
-  const w = prev ? prev.w : last[0]?.w;
-  const r = same?.r ?? prev?.r ?? last.at(-1)?.r ?? Number(item.target?.match(/×\s*(\d+)/)?.[1] ?? 10);
-  return { w: w ? fmtNum(w) : '', r: String(r) };
+/** Vorschlag für den nächsten Satz: Gewicht von heute, sonst vom letzten Mal. Aufwärmen nur, wenn es beim letzten Mal an dieser Stelle so war. */
+export function nextDraft(data, item, warm) {
+  const before = lastTimes(data, item.exId, 1)[0], all = before?.all ?? [], main = before?.sets ?? [], n = item.sets.length;
+  warm ??= !!all[n]?.warm && item.sets.every(s => s.warm);
+  const last = warm ? all.filter(s => s.warm) : main, mine = item.sets.filter(s => !!s.warm === warm);
+  const prev = mine.at(-1), same = last[mine.length], step = exById(data, item.exId)?.step ?? 2.5;
+  const half = warm && main[0]?.w > 0 && exById(data, item.exId)?.mode !== 'bw' ? Math.round(main[0].w / 2 / step) * step : 0;
+  const w = warm ? same?.w ?? prev?.w ?? half : prev ? prev.w : last[0]?.w;
+  const r = same?.r ?? prev?.r ?? last.at(-1)?.r ?? (warm ? 10 : parseInt(targetOf(data, item).reps, 10) || 10);
+  return { w: w ? fmtNum(w) : '', r: String(r), warm, feel: null, clean: null };
 }
 
 const better = (a, b) => a.w > b.w || (a.w === b.w && a.r > b.r);
@@ -169,7 +197,7 @@ export function newBests(data, workout) {
   const before = { workouts: data.workouts.filter(w => w.id !== workout.id && byNewest(w, workout) > 0) };
   return [...new Set(workout.items.map(i => i.exId))].flatMap(exId => {
     const old = top(lastTimes(before, exId).flatMap(t => t.sets));
-    const now = top(workout.items.filter(i => i.exId === exId).flatMap(i => i.sets));
+    const now = top(workout.items.filter(i => i.exId === exId).flatMap(work));
     return old && now && better(now, old) ? [{ exId, set: now }] : [];
   });
 }
@@ -177,25 +205,25 @@ export function newBests(data, workout) {
 /* ---------- Geschafft ---------- */
 /** Bewegtes Gewicht in kg. Körpergewicht und Zeitübungen zählen nicht mit. */
 export const volume = (data, w) => w.items.reduce((sum, i) =>
-  (exById(data, i.exId)?.mode === 'kg' ? sum + i.sets.reduce((n, s) => n + s.w * s.r, 0) : sum), 0);
+  (exById(data, i.exId)?.mode === 'kg' ? sum + work(i).reduce((n, s) => n + s.w * s.r, 0) : sum), 0);
 
 /** Was in den letzten `days` Tagen (oder insgesamt) geschafft wurde. */
 export function achieved(data, days = Infinity, today = isoDay()) {
   const list = data.workouts.filter(w => daysBetween(w.date, today) < days);
-  const items = list.flatMap(w => w.items);
+  const items = list.flatMap(w => w.items).filter(i => work(i).length), rated = items.flatMap(ratings);
   const often = ids => {
     const n = {}; for (const id of ids) if (id) n[id] = (n[id] ?? 0) + 1;
     return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   };
   const bests = [...new Set(items.map(i => i.exId))].map(exId => {
-    const best = top(items.filter(i => i.exId === exId).flatMap(i => i.sets));
+    const best = top(items.filter(i => i.exId === exId).flatMap(work));
     const first = top(lastTimes(data, exId).at(-1).sets);
     return { exId, best, first: better(best, first) ? first : null };
   }).sort((a, b) => !!b.first - !!a.first);
   return {
-    workouts: list.length, sets: items.reduce((n, i) => n + i.sets.length, 0),
+    workouts: list.length, sets: items.reduce((n, i) => n + work(i).length, 0),
     kg: list.reduce((n, w) => n + volume(data, w), 0), bests,
-    fit: often(list.map(w => w.fit)), feel: often(items.map(i => i.feel)), clean: often(items.map(i => i.clean)),
+    fit: often(list.map(w => w.fit)), feel: often(rated.map(r => r.feel)), clean: often(rated.map(r => r.clean)),
   };
 }
 
@@ -239,12 +267,12 @@ function performances(data) {
   const past = {}, out = new Map();
   const power = (ex, sets) => {
     if (ex?.mode === 'kg') { const s = sets.filter(x => x.w > 0); return s.length ? Math.max(...s.map(x => x.w * (1 + x.r / 30))) : null; }
-    return ex?.mode === 'bw' && sets.every(x => !x.w) ? 1 + Math.max(...sets.map(x => x.r)) / 30 : null;
+    return ex?.mode === 'bw' && sets.length && sets.every(x => !x.w) ? 1 + Math.max(...sets.map(x => x.r)) / 30 : null;
   };
   for (const w of [...data.workouts].sort(byNewest).reverse()) {
     const rel = [];
     for (const i of w.items) {
-      const p = power(exById(data, i.exId), i.sets); if (p == null) continue;
+      const p = power(exById(data, i.exId), work(i)); if (p == null) continue;
       const before = (past[i.exId] ??= []);
       if (before.length >= 2) rel.push(p / mean(before.slice(-3)) - 1);
       before.push(p);
@@ -275,11 +303,11 @@ export function patterns(data) {
   if (tired.length >= 4 && nice.length / tired.length >= .6) {
     out.push({ title: 'Müde gestartet', text: `Wenn du nicht so fit warst, wurde es trotzdem meistens gut: ${nice.length} von ${tired.length} Mal.`, basis: `aus ${tired.length} Trainings` });
   }
-  const rated = data.workouts.flatMap(w => w.items).filter(i => i.feel && i.feel !== 'zaeh' && i.clean);
+  const rated = data.workouts.flatMap(w => w.items).flatMap(ratings).filter(i => i.feel && i.feel !== 'zaeh' && i.clean);
   const val = l => l.map(i => (i.clean === 'sauber' || i.clean === 'perfekt' ? 1 : 0));
   const H = rated.filter(i => i.feel === 'hart' || i.feel === 'limit'), E = rated.filter(i => i.feel === 'locker' || i.feel === 'gut');
-  const g = gap(val(H), val(E), 8, .15), pct = l => `${Math.round(mean(val(l)) * 100)} %`;
-  if (g?.clear) out.push({ title: 'Sauberkeit', text: `Bei harten Übungen bewertest du ${pct(H)} als sauber, bei lockeren ${pct(E)}.`, basis: `aus ${rated.length} Bewertungen` });
+  const g = gap(val(H), val(E), 12, .15), pct = l => `${Math.round(mean(val(l)) * 100)} %`;
+  if (g?.clear) out.push({ title: 'Sauberkeit', text: `Bei harten Sätzen bewertest du ${pct(H)} als sauber, bei lockeren ${pct(E)}.`, basis: `aus ${rated.length} Bewertungen` });
   return out;
 }
 
@@ -292,8 +320,9 @@ export function groupStatus(data, today = isoDay()) {
     const d = Math.max(0, daysBetween(w.date, today));
     for (const i of w.items) {
       const ex = exById(data, i.exId);
-      if (!ex || !i.sets.length) continue;
-      if (d < 7) { st[ex.main].sets += i.sets.length; for (const g of ex.side) st[g].sets += i.sets.length / 2; }
+      const n = work(i).length;
+      if (!ex || !n) continue;
+      if (d < 7) { st[ex.main].sets += n; for (const g of ex.side) st[g].sets += n / 2; }
       st[ex.main].main = min(st[ex.main].main, d);
       for (const g of ex.side) st[g].side = min(st[g].side, d);
     }
@@ -345,6 +374,7 @@ function cleanExercise(e) {
     tier: ['haupt', 'oft', 'katalog'].includes(e.tier) ? e.tier : 'oft',
     mode: ['kg', 'bw', 'zeit'].includes(e.mode) ? e.mode : 'kg',
     step: Number(e.step) > 0 ? Number(e.step) : 2.5,
+    target: e.target === undefined ? defaultTarget(String(e.id), e.mode) : String(e.target).trim().slice(0, 30),
     note: String(e.note ?? '').slice(0, 300), ...(e.archived ? { archived: true } : {}),
   };
 }
@@ -371,7 +401,8 @@ export function readBackup(text) {
         if (!ids.has(exId)) { ids.add(exId); exercises.push(cleanExercise({ id: exId, name: 'Unbekannte Übung', tier: 'katalog' })); }
         return {
           exId, target: String(i.target ?? ''), feel: feel(FEELS, i.feel), clean: feel(CLEAN, i.clean),
-          sets: (Array.isArray(i.sets) ? i.sets : []).map(s => ({ w: Number(s.w) || 0, r: Number(s.r) || 0 })).filter(s => s.r > 0),
+          sets: (Array.isArray(i.sets) ? i.sets : []).map(s => ({ w: Number(s.w) || 0, r: Number(s.r) || 0, ...(s.warm ? { warm: true } : {}),
+            ...(feel(FEELS, s.feel) ? { feel: s.feel } : {}), ...(feel(CLEAN, s.clean) ? { clean: s.clean } : {}) })).filter(s => s.r > 0),
         };
       }),
     };
@@ -400,8 +431,8 @@ export function demoData(now = new Date()) {
     const a = startWorkout(data, { template: [null, 'A', 'B'][n % 3], exIds: free, now: d });
     a.items.forEach((it, k) => {
       const w = base[it.exId] ? base[it.exId] + up : 0;
-      it.sets = [10, 9, 8].map(r => ({ w, r: r + (good ? 1 : -1) + (w ? 0 : Math.floor(n / 6)) }));
-      it.feel = FEELS[(n + k) % 4].id; it.clean = CLEAN[1 + (n + k) % 3].id;
+      it.sets = [10, 9, 8].map((r, j) => ({ w, r: r + (good ? 1 : -1) + (w ? 0 : Math.floor(n / 6)), feel: FEELS[Math.min(3, (n + k) % 2 + j)].id, clean: CLEAN[3 - Math.min(2, (n + k + j) % 3)].id }));
+      if (w && k < 3) it.sets.unshift({ w: Math.round(w / 5) * 2.5, r: 10, warm: true });
     });
     a.fit = fit; a.feel = good ? 'super' : n % 4 === 3 ? 'okay' : 'gut'; a.note = good ? 'Gut geschlafen' : 'Wenig geschlafen';
     finishWorkout(data, new Date(+d + 62 * 6e4));

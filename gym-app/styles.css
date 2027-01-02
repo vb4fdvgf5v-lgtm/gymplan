@@ -55,14 +55,15 @@ em { font-style: normal; font-size: 14px; color: var(--accent); flex: none; }
 .past { display: grid; } .item .past { padding: 0 14px; margin-top: -8px; }
 .time { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 .time:last-child { border: 0; } .time small { display: block; } .time b { text-align: right; font-weight: 600; } .time span { flex: none; max-width: 60%; }
-.sets { display: flex; flex-wrap: wrap; gap: 8px; }
-.set { display: inline-flex; align-items: baseline; gap: 8px; background: var(--accent-soft); border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; font-weight: 650; }
-.set small { color: var(--accent); } .set.on { border-color: var(--accent); }
-.entry { display: grid; gap: 12px; }
+.sets { display: grid; gap: 6px; } .item-head .goal { display: block; color: var(--accent); } .item-head small { display: block; }
+.set { display: flex; align-items: baseline; gap: 10px; background: var(--accent-soft); border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; font-weight: 650; }
+.set small { color: var(--accent); } .set.on { border-color: var(--accent); } .set small { min-width: 22px; } .set b { font-weight: 650; flex: 1; } .set span { font-size: 13px; color: var(--muted); font-weight: 500; text-align: right; } .set.warm { background: var(--surface-2); } .set.warm small { color: var(--muted); }
+.rate { display: grid; gap: 8px; } .rate p { font-size: 14px; color: var(--muted); } .rate .feels + p { margin-top: 4px; } .kind button { min-height: 42px; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .field label, .lab { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
-.stepper { display: grid; grid-template-columns: 60px 1fr 60px; background: var(--surface-2); border-radius: 14px; overflow: hidden; }
+.stepper { display: grid; grid-template-columns: 46px minmax(0, 1fr) 46px; background: var(--surface-2); border-radius: 14px; overflow: hidden; }
 .stepper button { height: 58px; display: grid; place-items: center; } .stepper button:active { background: var(--line); }
-.stepper input { min-width: 0; width: 100%; border: 0; background: none; text-align: center; font-size: 28px; font-weight: 750; outline-offset: -3px; }
+.stepper input { min-width: 0; width: 100%; border: 0; background: none; text-align: center; padding: 0; font-size: 23px; font-weight: 750; outline-offset: -3px; }
 .q { font-weight: 650; margin-bottom: -6px; }
 .feels, .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
 .feels button, .seg button { min-height: 46px; border-radius: 12px; background: var(--surface-2); border: 1px solid transparent; text-align: center; font-size: 14px; font-weight: 600; padding: 4px; }

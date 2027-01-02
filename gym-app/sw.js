@@ -1,6 +1,6 @@
 // Offline-Cache für die App-Dateien. Bei Änderungen VERSION hochzählen.
 // Eigener Name (gymplan-…), weil andere Apps unter derselben Adresse eigene Caches haben.
-const VERSION = 'gymplan-v5';
+const VERSION = 'gymplan-v6';
 const ASSETS = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
   'js/app.js', 'js/logic.js', 'js/seed.js'];
 

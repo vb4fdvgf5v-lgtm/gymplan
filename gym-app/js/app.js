@@ -1,10 +1,10 @@
 import { GROUPS } from './seed.js';
 import * as L from './logic.js';
 
-const VERSION = '0.4';
+const VERSION = '0.5';
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo');
-const KEY = DEMO ? 'gym:demo3' : 'gym:data';
+const KEY = DEMO ? 'gym:demo4' : 'gym:data';
 
 /* ---------- Speicher ---------- */
 let data = load();
@@ -49,7 +49,9 @@ const ex = id => L.exById(data, id) ?? { id, name: 'Unbekannte Übung', main: 'B
 const dateText = (iso, opt = { weekday: 'short', day: 'numeric', month: 'short' }) => new Date(`${iso}T12:00`).toLocaleDateString('de-DE', opt);
 const label = (list, id) => list.find(f => f.id === id)?.label ?? '';
 const joinRest = (...parts) => parts.filter(Boolean).join(' · ');
-const rating = i => joinRest(label(L.FEELS, i.feel), label(L.CLEAN, i.clean));
+const rating = i => L.ratingText(i);
+const warmText = (e, i) => (L.warmups(i).length ? `Aufgewärmt: ${L.warmups(i).map(s => L.fmtSet(e, s)).join(' · ')}` : '');
+const setsLine = (e, i) => (L.work(i).length ? L.fmtSets(e, L.work(i)) : 'nur aufgewärmt');
 const kg = n => `${Math.round(n).toLocaleString('de-DE')} kg`;
 const choices = (list, on, act, n = '') => `<div class="feels">${list.filter(f => !f.old || f.id === on).map(f =>
   `<button class="${on === f.id ? 'on' : ''}" aria-pressed="${on === f.id}" data-do="${act}" data-n="${n}" data-id="${f.id}">${f.label}</button>`).join('')}</div>`;
@@ -85,54 +87,59 @@ const restText = s => (s.main != null ? L.agoText(s.main) : s.side != null ? `${
 
 function training() {
   const a = data.active, edit = !!a.original;
-  const sets = a.items.reduce((n, i) => n + i.sets.length, 0);
+  const sets = a.items.reduce((n, i) => n + L.work(i).length, 0), any = a.items.some(i => i.sets.length);
   return `
     <header class="top"><div><h1>${esc(a.name)}</h1>
       <p class="muted small">${edit ? `${dateText(a.date)} · wird geändert` : `seit ${new Date(a.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`}${sets ? ` · ${plural(sets, 'Satz', 'Sätze')}` : ''}${a.fit ? ` · ${label(L.FIT, a.fit)} gestartet` : ''}</p></div>
       <button class="icon-btn" data-do="discard" aria-label="${edit ? 'Änderungen verwerfen' : 'Training verwerfen'}">${icon('x')}</button></header>
-    ${sets ? '' : `<section class="card ask"><p><b>Wie fit fühlst du dich?</b> <small>Nur wenn du magst</small></p>${choices(L.FIT, a.fit, 'fit')}
+    ${any ? '' : `<section class="card ask"><p><b>Wie fit fühlst du dich?</b> <small>Nur wenn du magst</small></p>${choices(L.FIT, a.fit, 'fit')}
       ${a.fit === 'muede' && a.name !== 'Kurz und gut' ? `<button class="btn wide" data-do="make-short">Heute lieber kurz und gut? ${plural(L.shortItems(data).length, 'Übung', 'Übungen')}, je 2 Sätze</button>` : ''}</section>`}
     ${a.items.length ? '' : '<div class="empty">Womit magst du anfangen?</div>'}
     ${a.items.map(itemCard).join('')}
     <button class="btn wide" data-do="pick">${icon('plus')}Übung dazu</button>
-    ${sets ? `<button class="btn primary wide" data-do="finish">${edit ? 'Änderungen speichern' : 'Training abschließen'}</button>` : ''}
+    ${any ? `<button class="btn primary wide" data-do="finish">${edit ? 'Änderungen speichern' : 'Training abschließen'}</button>` : ''}
     ${a.items.length ? '<button class="link" data-do="keep-tpl">Übungen als eigenes Training speichern</button>' : ''}`;
 }
 
 function itemCard(it, n) {
   const e = ex(it.exId), open = ui.open === n;
-  const last = L.lastTimes(data, it.exId, 5);
+  const last = L.lastTimes(data, it.exId, 5), goal = L.targetOf(data, it), done = L.work(it).length;
+  const goalText = goal.text && (goal.sets ? `Ziel ${goal.sets} × ${goal.reps}${done ? `, ${done >= goal.sets ? 'geschafft' : `${done} von ${goal.sets} Sätzen`}` : ''}` : `Ziel ${goal.text}`);
   return `<section class="card item ${open ? 'open' : ''} " id="item-${n}">
     <button class="item-head" data-do="toggle" data-n="${n}" aria-expanded="${open}">
-      <span><b>${esc(e.name)}</b><small>${it.sets.length ? esc(L.fmtSets(e, it.sets)) : esc([e.main, it.target].filter(Boolean).join(' · '))}</small></span>
-      ${rating(it) && !open ? `<em>${rating(it)}</em>` : icon(open ? 'up' : 'down')}</button>
+      <span><b>${esc(e.name)}</b><small>${it.sets.length ? esc(setsLine(e, it)) : e.main}</small>${goalText ? `<small class="goal">${esc(goalText)}</small>` : ''}</span>
+      ${goal.sets && done >= goal.sets && !open ? `<em>${icon('check')}</em>` : icon(open ? 'up' : 'down')}</button>
     ${open ? `<div class="item-body">
       ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
       ${last.length ? `<button class="last" data-do="past" data-n="${n}" aria-expanded="${ui.past === n}"><span>Letzte Male<small>${ago(last[0].date)}: ${esc(L.fmtSets(e, last[0].sets))}</small></span>${icon(ui.past === n ? 'up' : 'down')}</button>
         ${ui.past === n ? `<div class="past">${last.map(t => timeRow(e, t)).join('')}</div>` : ''}` : '<p class="muted small">Heute zum ersten Mal geloggt. Nimm, was sich gut anfühlt.</p>'}
-      ${it.sets.length ? `<div class="sets">${it.sets.map((s, i) => `<button class="set ${ui.editSet === i ? 'on' : ''}" data-do="edit-set" data-n="${n}" data-i="${i}" aria-label="Satz ${i + 1} ändern"><small>${i + 1}</small>${esc(L.fmtSet(e, s))}</button>`).join('')}</div>` : ''}
+      ${it.sets.length ? `<div class="sets">${it.sets.map((s, i) => {
+        const no = s.warm ? '–' : it.sets.slice(0, i + 1).filter(x => !x.warm).length;
+        return `<button class="set ${ui.editSet === i ? 'on' : ''} ${s.warm ? 'warm' : ''}" data-do="edit-set" data-n="${n}" data-i="${i}" aria-label="${s.warm ? 'Aufwärmsatz' : `Satz ${no}`} ändern"><small>${no}</small><b>${esc(L.fmtSet(e, s))}</b><span>${s.warm ? 'Aufwärmen' : joinRest(label(L.FEELS, s.feel), label(L.CLEAN, s.clean))}</span></button>`;
+      }).join('')}</div>` : ''}
       ${entry(it, e, n)}
-      ${it.sets.length ? `<p class="q">Wie intensiv? <small>Freiwillig</small></p>${choices(L.FEELS, it.feel, 'feel', n)}
-        <p class="q">Wie sauber? <small>Freiwillig</small></p>${choices(L.CLEAN, it.clean, 'clean', n)}
-        <button class="btn wide" data-do="item-done" data-n="${n}">Übung fertig</button>` : ''}
+      ${it.sets.length && ui.editSet == null ? `<button class="btn wide" data-do="item-done" data-n="${n}">Übung fertig</button>` : ''}
       <div class="row-links"><button data-do="ex" data-id="${esc(e.id)}">${icon('list')}Übung</button>
         ${it.sets.length ? '' : `<button data-do="swap" data-n="${n}">${icon('swap')}Tauschen</button>`}
         <button data-do="drop" data-n="${n}">${icon('trash')}Entfernen</button></div>
     </div>` : ''}</section>`;
 }
 function entry(it, e, n) {
-  ui.draft ??= ui.editSet != null ? { w: L.fmtNum(it.sets[ui.editSet].w), r: String(it.sets[ui.editSet].r) } : L.nextDraft(data, it);
+  ui.draft ??= ui.editSet != null ? { warm: false, feel: null, clean: null, ...it.sets[ui.editSet], w: L.fmtNum(it.sets[ui.editSet].w), r: String(it.sets[ui.editSet].r) } : L.nextDraft(data, it);
   const field = (k, name, step) => `<div class="field"><label for="in-${k}">${name}</label><div class="stepper">
     <button data-do="step" data-k="${k}" data-by="${-step}" aria-label="${name} weniger">${icon('minus')}</button>
     <input id="in-${k}" data-draft="${k}" type="text" inputmode="${k === 'w' && e.mode !== 'bw' ? 'decimal' : k === 'r' ? 'numeric' : 'text'}" value="${esc(ui.draft[k])}" placeholder="0" autocomplete="off">
     <button data-do="step" data-k="${k}" data-by="${step}" aria-label="${name} mehr">${icon('plus')}</button></div></div>`;
-  return `<div class="entry">${field('w', e.mode === 'bw' ? 'Zusatz in kg (minus = Hilfe)' : 'Gewicht in kg', e.step)}
+  const d = ui.draft;
+  return `<div class="seg kind">${[[false, 'Arbeitssatz'], [true, 'Aufwärmen']].map(([v, t]) => `<button class="${d.warm === v ? 'on' : ''}" aria-pressed="${d.warm === v}" data-do="warm" data-n="${n}" data-v="${v ? 1 : ''}">${t}</button>`).join('')}</div>
+    <div class="entry">${field('w', e.mode === 'bw' ? 'Zusatz kg (− = Hilfe)' : 'Gewicht in kg', e.step)}
     ${field('r', e.mode === 'zeit' ? 'Sekunden' : 'Wiederholungen', e.mode === 'zeit' ? 5 : 1)}</div>
+    ${d.warm ? '' : `<div class="rate"><p>Wie intensiv?</p>${choices(L.FEELS, d.feel, 'feel', n)}<p>Wie sauber?</p>${choices(L.CLEAN, d.clean, 'clean', n)}</div>`}
     ${ui.editSet != null
       ? `<div class="two"><button class="btn" data-do="del-set" data-n="${n}">Satz löschen</button><button class="btn primary" data-do="set" data-n="${n}">Satz ändern</button></div>`
-      : `<button class="btn primary wide" data-do="set" data-n="${n}">${icon('check')}Satz ${it.sets.length + 1} speichern</button>`}`;
+      : `<button class="btn primary wide" data-do="set" data-n="${n}">${icon('check')}${d.warm ? 'Aufwärmsatz' : `Satz ${L.work(it).length + 1}`} speichern</button>`}`;
 }
-const timeRow = (e, t) => `<div class="time"><span>${dateText(t.date)}<small>${ago(t.date)}${rating(t) ? `<br>${rating(t)}` : ''}</small></span><b>${esc(L.fmtSets(e, t.sets))}</b></div>`;
+const timeRow = (e, t) => `<div class="time"><span>${dateText(t.date)}<small>${ago(t.date)}${t.rating ? `<br>${esc(t.rating)}` : ''}</small></span><b>${esc(L.fmtSets(e, t.sets))}</b></div>`;
 
 function muscles() {
   const st = L.groupStatus(data).sort(L.byNeed);
@@ -282,7 +289,7 @@ const SHEETS = {
   ex: s => {
     const e = ex(s.id), times = L.lastTimes(data, s.id);
     const inIt = data.active?.items.some(i => i.exId === s.id);
-    return { title: e.name, body: `<p class="muted">${e.main}${e.side.length ? `, dazu ${e.side.join(', ')}` : ''}</p>
+    return { title: e.name, body: `<p class="muted">${e.main}${e.side.length ? `, dazu ${e.side.join(', ')}` : ''}${e.target ? `<br>Ziel ${esc(e.target)}` : ''}</p>
       ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
       <div class="two"><button class="btn" data-do="edit-ex" data-id="${esc(e.id)}">${icon('edit')}Ändern</button>
         ${inIt ? '<button class="btn" disabled>Im Training</button>' : `<button class="btn primary" data-do="train-ex" data-id="${esc(e.id)}">${icon('plus')}${data.active ? 'Ins Training' : 'Damit starten'}</button>`}</div>
@@ -297,6 +304,7 @@ const SHEETS = {
       <p class="lab">Hauptmuskel</p><div class="chips">${GROUPS.map(g => `<button class="chip ${f.main === g ? 'on' : ''}" data-do="form" data-k="main" data-v="${g}">${g}</button>`).join('')}</div>
       <p class="lab">Arbeitet auch mit</p><div class="chips">${GROUPS.filter(g => g !== f.main).map(g => `<button class="chip ${f.side.includes(g) ? 'on' : ''}" data-do="form-side" data-v="${g}">${g}</button>`).join('')}</div>
       <p class="lab">Gezählt wird</p>${opt('mode', [['kg', 'Gewicht'], ['bw', 'Körpergewicht'], ['zeit', 'Zeit']])}
+      <label class="lab" for="f-target">Ziel, Sätze × Wiederholungen</label><input class="inp" id="f-target" data-form="target" value="${esc(f.target)}" maxlength="30" placeholder="3 × 8–12" autocomplete="off">
       <p class="lab">Schritt beim Gewicht in kg</p>${opt('step', [[1, '1'], [1.25, '1,25'], [2.5, '2,5'], [5, '5']])}
       <p class="lab">Steht unter</p>${opt('tier', [['haupt', 'Hauptübung'], ['oft', 'Regelmäßig'], ['katalog', 'Weitere']])}
       <label class="lab" for="f-note">Notiz, zum Beispiel Sitzhöhe</label><textarea class="inp" id="f-note" data-form="note" rows="2" maxlength="300">${esc(f.note)}</textarea>
@@ -315,14 +323,15 @@ const SHEETS = {
   },
   done: s => {
     const w = data.workouts.find(x => x.id === s.id);
-    const sets = w.items.reduce((n, i) => n + i.sets.length, 0);
+    const sets = w.items.reduce((n, i) => n + L.work(i).length, 0);
     const groups = [...new Set(w.items.map(i => ex(i.exId).main))];
     const best = L.newBests(data, w);
     const lift = L.volume(data, w);
     return { title: '', body: `<div class="done-hero">${icon('check')}<h1>Schön gemacht!</h1><p>${plural(w.items.length, 'Übung', 'Übungen')}, ${plural(sets, 'Satz', 'Sätze')}${lift ? `, ${kg(lift)} bewegt` : ''}. Jetzt darfst du dich ausruhen.</p></div>
       <h2>Trainiert</h2><div class="chips">${groups.map(g => `<span class="chip on">${g}</span>`).join('')}</div>
       ${best.length ? `<h2>Neue Bestwerte</h2><div class="card past">${best.map(b => `<div class="time"><span>${esc(ex(b.exId).name)}</span><b>${esc(L.fmtSet(ex(b.exId), b.set))}</b></div>`).join('')}</div>` : ''}
-      <h2>Das hast du gemacht</h2><div class="card past">${w.items.map(i => `<div class="time"><span>${esc(ex(i.exId).name)}${rating(i) ? `<small>${rating(i)}</small>` : ''}</span><b>${esc(L.fmtSets(ex(i.exId), i.sets))}</b></div>`).join('')}</div>`,
+      <h2>Das hast du gemacht</h2><div class="card past">${w.items.map(i => `<div class="time"><span>${esc(ex(i.exId).name)}${rating(i) ? `<small>${rating(i)}</small>` : ''}</span><b>${esc(setsLine(ex(i.exId), i))}</b></div>`).join('')}</div>
+      <button class="btn wide" data-do="export">${icon('save')}Sicherung speichern</button>`,
       foot: '<button class="btn primary wide" data-do="close">Fertig</button>' };
   },
   workout: s => {
@@ -332,7 +341,7 @@ const SHEETS = {
       <p class="muted">${esc([w.name, mins > 0 && mins < 300 ? `${mins} Minuten` : '', L.volume(data, w) ? `${kg(L.volume(data, w))} bewegt` : ''].filter(Boolean).join(' · '))}</p>
       ${w.fit || w.feel ? `<p class="muted">${[w.fit && `Davor: ${label(L.FIT, w.fit)}`, w.feel && `Training: ${label(L.DAY_FEELS, w.feel)}`].filter(Boolean).join(' · ')}</p>` : ''}
       ${w.note ? `<p class="note">${esc(w.note)}</p>` : ''}
-      ${w.items.map(i => `<button class="card wo" data-do="ex" data-id="${esc(i.exId)}"><span class="wo-top"><b>${esc(ex(i.exId).name)}</b><small>${rating(i)}</small></span><span class="num">${esc(L.fmtSets(ex(i.exId), i.sets))}</span></button>`).join('')}
+      ${w.items.map(i => `<button class="card wo" data-do="ex" data-id="${esc(i.exId)}"><span class="wo-top"><b>${esc(ex(i.exId).name)}</b><small>${rating(i)}</small></span><span class="num">${esc(setsLine(ex(i.exId), i))}</span>${L.warmups(i).length ? `<small>${esc(warmText(ex(i.exId), i))}</small>` : ''}</button>`).join('')}
       <div class="two"><button class="btn" data-do="del-workout" data-id="${esc(w.id)}">${icon('trash')}Löschen</button><button class="btn" data-do="edit-workout" data-id="${esc(w.id)}">${icon('edit')}Ändern</button></div>
       <button class="btn wide" data-do="wo-tpl" data-id="${esc(w.id)}">${icon('save')}Als eigenes Training speichern</button>` };
   },
@@ -344,9 +353,9 @@ const SHEETS = {
   settings: () => ({ title: 'Einstellungen', body: `
     <p class="lab">Farbe</p><div class="seg colors">${L.COLORS.map(c => `<button class="${data.color === c.id ? 'on' : ''}" aria-pressed="${data.color === c.id}" data-do="color" data-id="${c.id}"><i data-color="${c.id}"></i>${c.label}</button>`).join('')}</div>
     <h2>Deine Daten</h2>
-    <p class="muted">Alles liegt nur auf diesem Gerät. Mit einer Sicherung kannst du es aufheben oder umziehen.</p>
-    <div class="card"><b>${plural(data.workouts.length, 'Training', 'Trainings')}</b><p class="muted small">${data.exercises.filter(e => !e.archived).length} Übungen</p></div>
-    <button class="btn wide" data-do="export">${icon('save')}Sicherung speichern</button>
+    <p class="muted">Alles liegt nur auf diesem Gerät, im Speicher dieser App. Löschst du die App, ist es weg. Eine Sicherung ist eine Datei, die du zum Beispiel in iCloud Drive ablegst.</p>
+    <div class="card"><b>${plural(data.workouts.length, 'Training', 'Trainings')}</b><p class="muted small">${data.exercises.filter(e => !e.archived).length} Übungen${savedAt() ? `<br>Zuletzt gesichert: ${ago(savedAt())}` : ''}</p></div>
+    <button class="btn primary wide" data-do="export">${icon('save')}Sicherung speichern</button>
     <button class="btn wide" data-do="import">${icon('open')}Sicherung laden</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
     <p class="muted small">Gymplan ${VERSION}${DEMO ? ', Beispieldaten' : ''}</p>` }),
@@ -445,15 +454,22 @@ const DO = {
   set: d => {
     const it = data.active.items[d.n], res = L.readSet(ex(it.exId), ui.draft.w, ui.draft.r);
     if (res.error) { toast(res.error); return; }
+    const { warm, feel, clean } = ui.draft;
+    if (warm) res.set.warm = true; else { if (feel) res.set.feel = feel; if (clean) res.set.clean = clean; }
     if (ui.editSet != null) it.sets[ui.editSet] = res.set; else it.sets.push(res.set);
     ui.editSet = null; ui.draft = null; save();
   },
   'edit-set': d => { ui.editSet = ui.editSet === Number(d.i) ? null : Number(d.i); ui.draft = null; },
   'del-set': d => { data.active.items[d.n].sets.splice(ui.editSet, 1); ui.editSet = null; ui.draft = null; save(); },
   feel: d => {
-    const it = data.active.items[d.n]; it.feel = it.feel === d.id ? null : d.id; save();
+    ui.draft.feel = ui.draft.feel === d.id ? null : d.id;
   },
-  clean: d => { const it = data.active.items[d.n]; it.clean = it.clean === d.id ? null : d.id; save(); },
+  clean: d => { ui.draft.clean = ui.draft.clean === d.id ? null : d.id; },
+  warm: d => {
+    const warm = !!d.v;
+    if (ui.editSet != null) ui.draft.warm = warm;
+    else if (ui.draft.warm !== warm) ui.draft = L.nextDraft(data, data.active.items[d.n], warm);
+  },
   fit: d => { data.active.fit = data.active.fit === d.id ? null : d.id; save(); },
   'item-done': d => {
     // Nächste noch offene Übung aufklappen
@@ -500,7 +516,7 @@ const DO = {
   },
   filter: d => { ui.group = d.id; },
   more: () => { ui.more = true; },
-  'new-ex': () => push({ type: 'form', form: { id: '', name: ui.q.trim(), main: ui.group || 'Brust', side: [], tier: 'oft', mode: 'kg', step: 2.5, note: '' } }),
+  'new-ex': () => push({ type: 'form', form: { id: '', name: ui.q.trim(), main: ui.group || 'Brust', side: [], tier: 'oft', mode: 'kg', step: 2.5, target: '3 × 8–12', note: '' } }),
   'edit-ex': d => push({ type: 'form', form: structuredClone(ex(d.id)) }),
   form: d => {
     const f = ui.sheets.at(-1).form; f[d.k] = d.k === 'step' ? Number(d.v) : d.v;
@@ -520,18 +536,21 @@ const DO = {
   import: () => { document.getElementById('file').click(); return false; },
 };
 
+const SAVED = `${KEY}:gesichert`;
+const savedAt = () => localStorage.getItem(SAVED);
+const markSaved = () => { try { localStorage.setItem(SAVED, L.isoDay()); } catch { /* nur eine Anzeige */ } render(); };
 async function exportData() {
   const name = `gymplan-sicherung-${L.isoDay()}.json`;
   const file = new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' });
   // Auf dem iPhone über „Teilen“ in Dateien sichern, sonst normaler Download
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); markSaved(); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  toast('Sicherung gespeichert');
+  markSaved(); toast('Sicherung gespeichert');
 }
 async function importFile(file) {
   try {
@@ -575,4 +594,6 @@ addEventListener('keydown', e => {
 if (params.has('view') && TABS.some(t => t[0] === params.get('view'))) ui.tab = params.get('view');
 render();
 if (DEMO) save();
+// Bittet das Gerät, die Daten bei wenig Speicherplatz nicht wegzuräumen
+navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

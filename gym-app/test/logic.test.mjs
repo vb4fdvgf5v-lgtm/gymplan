@@ -38,8 +38,8 @@ test('Abschließen lässt leere Übungen weg; letzte Male neueste zuerst', () =>
   L.discardActive(d);
   assert.deepEqual(L.lastTimes(d, 'butterfly').map(t => t.date), ['2026-12-08', '2026-12-01']);
   const it = { exId: 'butterfly', target: '', sets: [] };
-  assert.deepEqual(L.nextDraft(d, it), { w: '45', r: '10' });
-  it.sets.push({ w: 47.5, r: 9 }); assert.deepEqual(L.nextDraft(d, it), { w: '47,5', r: '8' });
+  assert.deepEqual(L.nextDraft(d, it), { w: '45', r: '10', warm: false, feel: null, clean: null });
+  it.sets.push({ w: 47.5, r: 9 }); assert.equal(L.nextDraft(d, it).w, '47,5'); assert.equal(L.nextDraft(d, it).r, '8');
 });
 test('Bestwerte nur gegenüber früheren Trainings', () => {
   const d = L.newData();
@@ -62,6 +62,27 @@ test('Sätze gegen Bedarf: Mitarbeit halb, nur 7 Tage, änderbar', () => {
   assert.equal(L.groupStatus(d, '2026-12-15').find(s => s.group === 'Brust').sets, 2);
   d.needs.Trizeps = 'viel'; assert.equal(g('Trizeps').goal, 8); assert.deepEqual(L.readBackup(JSON.stringify(d)).needs, { Trizeps: 'viel' });
   assert.deepEqual(L.readBackup(JSON.stringify({ ...d, needs: { Brust: 'x', Nase: 'viel' } })).needs, {});
+});
+test('Aufwärmsätze zählen nirgends mit und werden beim nächsten Mal vorgeschlagen', () => {
+  const d = L.newData(), sets = [{ w: 90, r: 10, warm: true }, { w: 50, r: 10 }, { w: 50, r: 8 }];
+  L.startWorkout(d, { exIds: ['butterfly', 'klimmzuege'], now: at(2026, 12, 8) });
+  d.active.items[0].sets = sets; d.active.items[1].sets = [{ w: 0, r: 5, warm: true }]; const w = L.finishWorkout(d);
+  assert.equal(w.items.length, 2); assert.equal(L.volume(d, w), 900);
+  const a = L.achieved(d, Infinity, '2026-12-09'); assert.equal(a.sets, 2); assert.deepEqual(a.bests.map(b => [b.exId, b.best.w]), [['butterfly', 50]]);
+  const g = L.groupStatus(d, '2026-12-09'); assert.equal(g.find(s => s.group === 'Brust').sets, 2); assert.equal(g.find(s => s.group === 'Oberer Rücken').main, null);
+  assert.equal(L.curve(d, 'butterfly', 'w')[0].y, 50); assert.equal(L.lastTimes(d, 'klimmzuege').length, 0);
+  const it = { exId: 'butterfly', target: '', sets: [] };
+  assert.deepEqual([L.nextDraft(d, it).warm, L.nextDraft(d, it).w], [true, '90']); assert.deepEqual([L.nextDraft(d, it, false).w, L.nextDraft(d, it, false).r], ['50', '10']);
+  it.sets.push(sets[0]); assert.deepEqual([L.nextDraft(d, it).warm, L.nextDraft(d, it).w], [false, '50']);
+  assert.deepEqual(L.readBackup(JSON.stringify(d)), d);
+});
+test('Bewertung je Satz und Ziel je Übung', () => {
+  const d = L.newData(), it = { exId: 'butterfly', target: '', feel: 'locker', clean: null, sets: [{ w: 1, r: 1, warm: true }, { w: 1, r: 1 }] };
+  assert.equal(L.ratingText(it), 'Locker');
+  it.sets.push({ w: 1, r: 1, feel: 'gut', clean: 'sauber' }, { w: 1, r: 1, feel: 'hart', clean: 'sauber' }); assert.equal(L.ratingText(it), 'Mittel bis Hart · Sauber');
+  assert.deepEqual(L.targetOf(d, it), { text: '3 × 10–15', sets: 3, reps: '10–15' }); assert.equal(L.targetOf(d, { ...it, target: '2 × 8–12' }).sets, 2);
+  assert.equal(L.targetOf(d, { ...it, target: 'bis es reicht' }).sets, null);
+  L.saveExercise(d, { ...L.exById(d, 'butterfly'), target: '' }); assert.equal(L.targetOf(L.readBackup(JSON.stringify(d)), it).text, '');
 });
 test('Altes Training ändern und verwerfen', () => {
   const d = L.newData(), w = train(d, at(2026, 12, 1), 'butterfly', [[40, 10]]);
@@ -89,8 +110,11 @@ test('Geschafft: Summen, Zeitraum und Bestwerte seit dem Start', () => {
 });
 test('Alte Sicherung ohne neue Bewertungen bleibt lesbar', () => {
   const d = L.demoData(new Date(2026, 11, 29));
-  for (const w of d.workouts) { delete w.fit; delete d.templates; delete d.color; delete d.needs; for (const i of w.items) { delete i.clean; i.feel = 'zaeh'; } }
+  for (const w of d.workouts) { delete w.fit; delete d.templates; delete d.color; delete d.needs; for (const i of w.items) { delete i.clean; i.feel = 'zaeh'; i.sets = i.sets.filter(s => !s.warm).map(({ w, r }) => ({ w, r })); } }
+  for (const e of d.exercises) delete e.target;
   const r = L.readBackup(JSON.stringify(d)); assert.equal(r.workouts[0].fit, null); assert.deepEqual([r.templates, r.color], [[], 'blau']); assert.equal(r.workouts[0].items[0].clean, null); assert.equal(r.workouts[0].items[0].feel, 'zaeh');
+  assert.equal(L.ratingText(r.workouts[0].items[0]), 'Zäh'); assert.equal(L.exById(r, 'klimmzuege').target, '3 × 6–10');
+  assert.equal(r.workouts.length, 18);
 });
 test('Kurz und gut: vier Hauptübungen, auch nachträglich', () => {
   const d = L.newData(); L.startWorkout(d, { template: 'kurz' });

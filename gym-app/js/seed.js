@@ -84,7 +84,14 @@ Wadenheben sitzend|Waden|`.trim().split('\n').map((line, i) => {
   return own(`kat-${i + 1}`, name, main, side ? side.split(',') : [], 'katalog', mode || 'kg');
 });
 
-export const seedExercises = () => structuredClone([...OWN, ...CATALOG]);
+// Ziel je Übung (Sätze × Wiederholungen), angelehnt an trainingsplan.md. Gilt, wenn keine Vorlage etwas anderes vorgibt.
+const TARGETS = {
+  klimmzuege: '3 × 6–10', 'rudern-eng': '3 × 8–12', 'schraegbank-multi': '3 × 6–10', butterfly: '3 × 10–15', 'rudern-breit': '3 × 8–12',
+  ueberzuege: '2 × 10–15', 'trizeps-seil': '2 × 10–12', 'bizeps-seil': '2 × 10–12', 'reverse-butterfly': '2 × 12–15', rdl: '3 × 8–10',
+  beinpresse: '3 × 8–12', beinstrecker: '2 × 10–15', beinbeuger: '2 × 10–12', hyperextensions: '2 × 12–15', bauch: '2 × 10–15' };
+export const defaultTarget = (id, mode) => TARGETS[id] ?? (mode === 'zeit' ? '3 × 30' : '3 × 8–12');
+
+export const seedExercises = () => structuredClone([...OWN, ...CATALOG]).map(e => ({ ...e, target: defaultTarget(e.id, e.mode) }));
 
 // Gym A/B aus trainingsplan.md (Stand 2026-12-29). Änderungen dort hier nachziehen.
 export const TEMPLATES = [
